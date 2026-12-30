@@ -1,6 +1,6 @@
 # CrashMap Data Pipeline
 
-**Version:** 1.1.4
+**Version:** 1.1.8
 
 > A full-stack web tool for importing Washington State pedestrian and bicyclist crash data from the WSDOT collision API into CrashMap's PostgreSQL database.
 
@@ -137,7 +137,31 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) §7 for full request/response schemas.
 ### 2026-12-30 — Accept UTF-8 uploads with a byte order mark
 
 - `POST /api/generate-sql` accepts UTF-8 files with or without a leading byte order mark (BOM).
-  Bumped version to 1.1.4.
+  Bumped version to 1.1.8 (#111).
+
+### 2026-12-30 — Smoke test after each deploy
+
+- New `smoke` workflow: after a push to `main` it waits for Render to serve the new build, then checks
+  that the page loads and the API answers a known request that doesn't need WSDOT. It also runs daily
+  and by hand
+- Run it from a checkout with `npm run smoke` at the repo root
+- No app change. Bumped version to 1.1.7 (#56).
+
+### 2026-12-30 — Default End Date to the local date
+
+- End Date defaults to today in your time zone, not the UTC date, and moves to the new day when you
+  come back to a tab left open past midnight, or submit it; a date you changed stays
+- No backend change. Bumped version to 1.1.6 (#121).
+
+### 2026-12-30 — End-to-end tests use the endpoints' parser
+
+- `backend/test_e2e.py` parses WSDOT's response with `parse_malformed_json()`, as both SQL endpoints do,
+  so a live run also covers the JSON limits (#136). No app change. Bumped version to 1.1.5.
+
+### 2026-12-30 — JSON errors for invalid fetch requests
+
+- `POST /api/fetch-and-generate-sql` returns a JSON 400 for an empty or invalid JSON body, and a JSON
+  415 for a `Content-Type` that isn't JSON, instead of an HTML error page (#130). Bumped version to 1.1.4.
 
 ### 2026-12-30 — Limit request size and JSON nesting
 

@@ -150,7 +150,8 @@ statements; doing so raises `ERROR: cannot insert a non-DEFAULT value into colum
 | `frontend/src/components/ui/`, `frontend/src/lib/color-mode.ts` | Copied from [derailleur](https://github.com/nickmagruder/derailleur) (v0.1.1). **Never edit them here**: fix derailleur, tag it and re-add (`npx shadcn@4 add nickmagruder/derailleur/<item>#<tag> -y`, `-y -o` to replace a changed item) |
 | `frontend/src/hooks/use-sql-export.ts` | `useSqlExport`: runs one export at a time and keeps each outcome, newest first |
 | `frontend/src/lib/sql-export.ts` | The export's API call, file name, download and record count |
-| `frontend/src/App.test.tsx`, `*.test.ts(x)` beside the hook and library, `frontend/src/test/setup.ts` | Frontend tests (Vitest) and their setup |
+| `frontend/src/lib/local-date.ts` | Today's local date, and the page-return events that refresh it |
+| `frontend/src/App.test.tsx`, `*.test.ts(x)` beside the form, hook and library, `frontend/src/test/setup.ts` | Frontend tests (Vitest) and their setup |
 | `frontend/vite.config.ts` | Dev proxy: `/api` → `localhost:5000`; `@/` imports (`paths` in `tsconfig.app.json`); Vitest settings |
 | `backend/.python-version` | Pins Render's Python (3.14.3); Render reads it even without a Blueprint |
 | `frontend/src/styles/global.css` | Tailwind 4 entry and the derailleur theme: color tokens for both modes, radius and the sans font |
@@ -163,8 +164,10 @@ statements; doing so raises `ERROR: cannot insert a non-DEFAULT value into colum
 | `backend/requirements-dev.txt`, `backend/ruff.toml` | Test, coverage and lint tools (pytest, pytest-cov, ruff) and ruff's rule set (defaults plus bugbear `B`) |
 | `package.json`, `lint-staged.config.js`, `.husky/`, `.nvmrc` | Repo tooling only: pre-commit (ESLint on staged frontend files, then `scripts/gitleaks-staged.sh`) and commit-msg (`scripts/commit-msg.ts`, rules in `scripts/commit-msg-rules.ts`) hooks, set up by `npm install` at the root |
 | `.markdownlint-cli2.jsonc` | Markdown lint rules, from clankers; table pipe style (MD060) is off pending #51 |
-| `.github/workflows/` | `ci.yml` (the required `check` job and the `markdown` lint job), `codeql.yml`, `scorecard.yml`, `dependency-review.yml` (fails PRs adding a high advisory), `dependabot-auto-merge.yml` (dev-dependency patches only: the frontend `dev-patch` group, or a patch-only root `repo-tooling` update; after its own dependency review; Render then deploys them); actions pinned by SHA |
+| `.github/workflows/` | `ci.yml` (the required `check` job and the `markdown` lint job), `smoke.yml` (production smoke test after each push to `main`, daily and by hand), `codeql.yml`, `scorecard.yml`, `dependency-review.yml` (fails PRs adding a high advisory), `dependabot-auto-merge.yml` (dev-dependency patches only: the frontend `dev-patch` group, or a patch-only root `repo-tooling` update; after its own dependency review; Render then deploys them); actions pinned by SHA |
 | `scripts/change-guards.ts`, `scripts/change-guards-rules.ts` | CI check for weakened tests and suppressions in TS and Python, and PR size (tests in `scripts/__tests__/`). Verbatim copies of clankers `templates/change-guards/`: change the rules there and re-sync; settings in `scripts/change-guards.config.ts` |
+| `smoke/`, `playwright.config.ts` | Production smoke test (Playwright): the page loads and `/api/fix-json` answers. Never calls WSDOT |
+| `scripts/wait-for-deploy.ts`, `scripts/wait-for-deploy-rules.ts` | `smoke.yml` step: waits until the live site serves this commit's frontend build (tests in `scripts/__tests__/`) |
 | `.github/copilot-instructions.md`, `.github/instructions/`, `.github/skills/code-review/` | PR reviewers' instructions (the skill is synced from clankers `skills/pr-review`) |
 | `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/dependabot.yml` | Issue forms, PR template, weekly grouped updates |
 | `CONTRIBUTING.md`, `SECURITY.md` | Coding standards (also read by PR reviewers); vulnerability reporting |
@@ -211,12 +214,14 @@ Request:  application/json
 
 Response 200: Content-Disposition: attachment — .sql file download
 Response 400: { "error": "Missing required field: mode" }
+Response 400: { "error": "Request body must be valid JSON" }   (also for an empty body)
 Response 400: { "error": "Request body must be a JSON object" }
 Response 400: { "error": "Unrecognized mode: <mode>" }
 Response 400: { "error": "Invalid <mode|start_date|end_date|batch_size>: <what was expected>" }
 Response 400: { "error": "start_date must not be after end_date" }
 Response 400: { "error": "JSON is over the limit of 10 levels or 100000 lists and objects" }
 Response 413: { "error": "Request is too large" }   (over 4 MB)
+Response 415: { "error": "Content-Type must be application/json" }
 Response 502: { "error": "WSDOT API request failed (HTTP <status>). Please retry." }   (no suffix without a response)
 Response 502: { "error": "WSDOT returned an invalid response. Please retry or narrow the date range." }
 Response 504: { "error": "WSDOT request timed out. Please retry or narrow the date range." }
@@ -256,6 +261,9 @@ suppression comments or net-removed assertions without a `Test-guard: <reason>` 
 WSDOT end-to-end tests stay manual. A second job, `markdown`, lints the Markdown files
 (`npm run lint:md` at the root; rules in `.markdownlint-cli2.jsonc`).
 
+**Production smoke test** (at the root): `npx playwright install chromium` once, then `npm run smoke`.
+It tests the live site; set `SMOKE_URL` for another one. `smoke.yml` runs it after each push to `main`.
+
 **Backend** (in `backend/`, venv active; `pip install -r requirements-dev.txt` for the tools):
 
 - `ruff check .`: lint (`ruff.toml`).
@@ -273,8 +281,8 @@ WSDOT end-to-end tests stay manual. A second job, `markdown`, lints the Markdown
 
 **Frontend** (in `frontend/`):
 
-- `npm test` (Vitest, jsdom): `src/App.test.tsx` renders the app with a mocked `fetch`, and the hook
-  and library have their own tests beside them; `src/test/setup.ts` stubs the browser APIs
+- `npm test` (Vitest, jsdom): `src/App.test.tsx` renders the app with a mocked `fetch`, and the form,
+  hook and library have their own tests beside them; `src/test/setup.ts` stubs the browser APIs
   jsdom lacks. Find elements by role or label, never by class, so the tests survive a restyle.
 - `npm run typecheck` (`tsc -b`): **`npm run build` does not type-check** (it's `vite build` only), so run this separately.
 - `npm run lint` (ESLint 10 flat config + React Compiler rules) and `npm run build`.

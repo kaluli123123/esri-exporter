@@ -441,7 +441,8 @@ WHERE crashdata."Mode" = EXCLUDED."Mode"
 | `frontend/src/components/ui/` | Components added from derailleur; don't edit here |
 | `frontend/src/hooks/use-sql-export.ts` | `useSqlExport`: runs one export at a time and keeps each outcome, newest first |
 | `frontend/src/lib/sql-export.ts` | The export's API call, file name, download and record count |
-| `frontend/src/App.test.tsx`, `*.test.ts(x)` beside the hook and library, `frontend/src/test/setup.ts` | Frontend tests (Vitest) and their setup |
+| `frontend/src/lib/local-date.ts` | Today's local date, and the page-return events that refresh it |
+| `frontend/src/App.test.tsx`, `*.test.ts(x)` beside the form, hook and library, `frontend/src/test/setup.ts` | Frontend tests (Vitest) and their setup |
 | `backend/.python-version` | Pins the backend's Python version on Render |
 | `render.yaml` | Reference Render config (not applied by the live services; see below) |
 
@@ -521,7 +522,9 @@ Content-Disposition: attachment; filename="crashmap_import_pedestrian_20260224.s
 <SQL file content>
 ```
 
-**Response 400:** `{ "error": "Missing required field: mode" }`, or a message naming a body that is over a JSON limit (below) or isn't a JSON object, or an invalid `mode` (not a string, or `Unrecognized mode: <mode>`), `start_date`, `end_date` (each a real `YYYYMMDD` date, start not after end) or `batch_size`.
+**Response 400:** `{ "error": "Missing required field: mode" }`, or a message naming a body that is empty, isn't valid JSON, is over a JSON limit (below) or isn't a JSON object, or an invalid `mode` (not a string, or `Unrecognized mode: <mode>`), `start_date`, `end_date` (each a real `YYYYMMDD` date, start not after end) or `batch_size`.
+
+**Response 415:** `{ "error": "Content-Type must be application/json" }`, when the `Content-Type` isn't JSON.
 
 **Response 502:** `WSDOT API request failed (HTTP <status>). Please retry.` (no status when WSDOT never answered) or `WSDOT returned an invalid response. Please retry or narrow the date range.` Exception text and upstream bodies are logged server-side, not returned.
 
