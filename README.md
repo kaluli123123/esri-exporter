@@ -1,6 +1,6 @@
 # CrashMap Data Pipeline
 
-**Version:** 1.0.25
+**Version:** 1.1.4
 
 > A full-stack web tool for importing Washington State pedestrian and bicyclist crash data from the WSDOT collision API into CrashMap's PostgreSQL database.
 
@@ -115,6 +115,7 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) §7 for full request/response schemas.
 | Document | Purpose |
 | -------- | ------- |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Technical reference: field mapping, SQL strategy, API details, database schema |
+| [`GLOSSARY.md`](GLOSSARY.md) | What the app's terms mean |
 | [`TUTORIAL.md`](TUTORIAL.md) | Operator runbook: fetch → import → refresh → validate |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How changes are made, coding standards, hooks (`npm install` at the root) |
 | [`SECURITY.md`](SECURITY.md) | Reporting a vulnerability privately |
@@ -133,10 +134,57 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) §7 for full request/response schemas.
 
 ## Changelog
 
-### 2026-12-28 — Accept UTF-8 uploads with a byte order mark
+### 2026-12-30 — Accept UTF-8 uploads with a byte order mark
 
 - `POST /api/generate-sql` accepts UTF-8 files with or without a leading byte order mark (BOM).
-  Bumped version to 1.0.25.
+  Bumped version to 1.1.4.
+
+### 2026-12-30 — Limit request size and JSON nesting
+
+- JSON over 10 levels deep, or with more than 100,000 lists and objects, returns 400 when it is in
+  a request, and 502 when it comes from WSDOT (#112)
+- Requests over 4 MB return 413 (16 MB for `POST /api/generate-sql`)
+- Both SQL endpoints parse the records directly instead of building indented JSON first; the SQL is
+  unchanged. Bumped version to 1.1.3.
+
+### 2026-12-30 — Reject records that aren't objects
+
+- When the uploaded list holds anything other than objects, such as `[1]` or `[null]`,
+  `POST /api/generate-sql` returns a JSON 400 instead of an HTML 500 page (#113). Bumped version to 1.1.2.
+
+### 2026-12-30 — Re-sync the change guards test
+
+- Re-synced the change guards test from clankers, which drops a type cast (nickmagruder/clankers#294).
+  No app change. Bumped version to 1.1.1.
+
+### 2026-12-29 — Restyle the exporter on derailleur
+
+- The frontend uses the [derailleur](https://github.com/nickmagruder/derailleur) theme and components
+  (v0.1.1): light and dark modes with a toggle, the form on the left and the result on the right
+- New result panel (mode, date range, record count, file name and size) and a log of this visit,
+  kept in memory only
+- Accessibility: skip link, labelled JSON fields, date error tied to End Date, and the fetch button
+  keeps focus while an export runs
+- No backend change. Bumped version to 1.1.0 (#120).
+
+### 2026-12-29 — Move the export logic into a hook
+
+- The API call, download and error handling moved out of `form.component.tsx` into `useSqlExport` and
+  `lib/sql-export.ts`, ready for the restyle. The screen looks and reads the same. The hook also keeps
+  each export's outcome in memory, with the file's record count.
+- Submitting the form twice at the same instant now sends one request instead of two.
+- New `GLOSSARY.md`, and `@/` imports for `frontend/src/` (#119). Bumped version to 1.0.26.
+
+### 2026-12-29 — Add frontend tests
+
+- New `npm test` in `frontend/` (Vitest, Testing Library and jsdom), run by the CI `check` job. Ten
+  tests cover the form through its labels and roles: the request sent, the download's file name, the
+  success, error and progress messages, date validation, and Debug: Fix Raw JSON (#118).
+- `engines.node` in `frontend/` is now `>=24 <25`, like the root package: Vitest 5 does not support
+  Node 20.
+- Dev dependency updates merged since 1.0.24: `lint-staged` 17.7.1 (#114); `globals` 17.15.1 and
+  `vite` 8.4.6 (#115); `@vitejs/plugin-react` 6.4.0, `knip` 6.58.0 and `typescript-eslint` 8.77.0
+  (#116). Bumped version to 1.0.25.
 
 ### 2026-12-25 — Re-sync the change guards
 

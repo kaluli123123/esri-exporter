@@ -73,8 +73,9 @@ Response size: ~1.1 MB per year of statewide data per mode. The initial backfill
 
 The WSDOT API response is a single-line JSON string containing the record array. The current
 endpoint encodes it once. The legacy endpoint and the saved samples encode it twice, with excessive
-quote escaping. The existing `fix_malformed_json()` function in `backend/app.py`
-handles all unwrapping and is not modified during the pipeline refactor.
+quote escaping. Both SQL endpoints unwrap it with `parse_malformed_json()` in `backend/app.py`,
+which returns the records and refuses JSON over 10 levels deep or 100,000 lists and objects. The older
+`fix_malformed_json()` reads the same input but returns indented text; only `/api/fix-json` uses it.
 
 ### SQL Output Strategy
 
@@ -138,17 +139,23 @@ statements; doing so raises `ERROR: cannot insert a non-DEFAULT value into colum
 
 | File | Purpose |
 | --- | --- |
-| `backend/app.py` | Flask app — `fix_malformed_json()` + API endpoints |
+| `backend/app.py` | Flask app — `parse_malformed_json()`, `fix_malformed_json()`, `generate_sql()` + API endpoints |
 | `backend/requirements.txt` | Python deps (Flask, Flask-Cors, Gunicorn, requests) |
-| `backend/test_json_fixer.py` | Unit tests for `fix_malformed_json()` and `generate_sql()` |
+| `backend/test_json_fixer.py` | Unit tests for the JSON parsing, `generate_sql()` and the endpoints |
 | `backend/test_e2e.py` | End-to-end integration tests (live WSDOT API calls, both modes) |
 | `backend/seattle short.txt` | Sample malformed WSDOT response for testing |
 | `backend/seattle.txt` | Full-size sample (same format, more records) |
-| `frontend/src/components/form.component.tsx` | Main UI component |
-| `frontend/vite.config.ts` | Dev proxy: `/api` → `localhost:5000` |
+| `frontend/src/App.tsx` | Page layout: header, form column, result column |
+| `frontend/src/components/export-form.tsx`, `export-results.tsx`, `fix-json-panel.tsx` | The export form, the result and log panel, and **Debug: Fix Raw JSON** |
+| `frontend/src/components/ui/`, `frontend/src/lib/color-mode.ts` | Copied from [derailleur](https://github.com/nickmagruder/derailleur) (v0.1.1). **Never edit them here**: fix derailleur, tag it and re-add (`npx shadcn@4 add nickmagruder/derailleur/<item>#<tag> -y`, `-y -o` to replace a changed item) |
+| `frontend/src/hooks/use-sql-export.ts` | `useSqlExport`: runs one export at a time and keeps each outcome, newest first |
+| `frontend/src/lib/sql-export.ts` | The export's API call, file name, download and record count |
+| `frontend/src/App.test.tsx`, `*.test.ts(x)` beside the hook and library, `frontend/src/test/setup.ts` | Frontend tests (Vitest) and their setup |
+| `frontend/vite.config.ts` | Dev proxy: `/api` → `localhost:5000`; `@/` imports (`paths` in `tsconfig.app.json`); Vitest settings |
 | `backend/.python-version` | Pins Render's Python (3.14.3); Render reads it even without a Blueprint |
-| `frontend/src/styles/global.css` | Tailwind 4 entry (`@import "tailwindcss"`) + `@theme` overrides |
+| `frontend/src/styles/global.css` | Tailwind 4 entry and the derailleur theme: color tokens for both modes, radius and the sans font |
 | `render.yaml` | Reference deployment config; **not applied** by the live services |
+| `GLOSSARY.md` | What the app's terms mean (export, record, result…); use them in names and docs |
 | `ARCHITECTURE.md` | Technical reference: field mapping, SQL strategy, WSDOT endpoint history, deployment |
 | `TUTORIAL.md` | Operator guide: fetch → generate → import → refresh; troubleshooting |
 | `DEPENDENCY_UPGRADE_PLAN.md` | Nov 2026 upgrade plan, all phases done; deferrals and rationale |
@@ -173,8 +180,8 @@ statements; doing so raises `ERROR: cannot insert a non-DEFAULT value into colum
 ```
 
 Returns `{ "fixed_json": "<pretty JSON>", "message": "JSON successfully formatted" }`.
-Invalid or too deeply nested JSON, an empty body and valid JSON that isn't an object return 400; a
-`Content-Type` that isn't JSON returns 415.
+Invalid JSON, JSON over 10 levels deep or 100,000 lists and objects, an empty body and valid JSON that isn't an object
+return 400; a request over 4 MB returns 413; a `Content-Type` that isn't JSON returns 415.
 
 ### `POST /api/generate-sql` (implemented)
 
@@ -190,6 +197,7 @@ Response 400: { "error": "Invalid mode: must not contain a newline" }   (or "a n
 Response 400: { "error": "Invalid batch_size: expected a whole number from 1 to 5000" }
 Response 400: { "error": "Failed to read file: expected UTF-8 text" }
 Response 400: { "error": "Failed to parse JSON: <message>" }   (a JSON syntax error gives its position; anything else gets fixed text)
+Response 413: { "error": "Request is too large" }   (over 16 MB)
 ```
 
 ### `POST /api/fetch-and-generate-sql` (implemented)
@@ -207,6 +215,8 @@ Response 400: { "error": "Request body must be a JSON object" }
 Response 400: { "error": "Unrecognized mode: <mode>" }
 Response 400: { "error": "Invalid <mode|start_date|end_date|batch_size>: <what was expected>" }
 Response 400: { "error": "start_date must not be after end_date" }
+Response 400: { "error": "JSON is over the limit of 10 levels or 100000 lists and objects" }
+Response 413: { "error": "Request is too large" }   (over 4 MB)
 Response 502: { "error": "WSDOT API request failed (HTTP <status>). Please retry." }   (no suffix without a response)
 Response 502: { "error": "WSDOT returned an invalid response. Please retry or narrow the date range." }
 Response 504: { "error": "WSDOT request timed out. Please retry or narrow the date range." }
@@ -239,8 +249,8 @@ select Mode = `Bicyclist`, verify SQL output matches the field mapping table abo
 
 ## Testing & Verification
 
-CI (`.github/workflows/ci.yml`, job `check`) runs the frontend lint (zero warnings), knip, typecheck
-and build, `ruff check` and `pytest test_json_fixer.py` with a coverage report, the repo tooling tests
+CI (`.github/workflows/ci.yml`, job `check`) runs the frontend lint (zero warnings), knip, typecheck,
+tests and build, `ruff check` and `pytest test_json_fixer.py` with a coverage report, the repo tooling tests
 (`npm test` at the root) and the change guards (`npm run guards`: no `.only`/`.skip`, pytest skips,
 suppression comments or net-removed assertions without a `Test-guard: <reason>` commit line). The
 WSDOT end-to-end tests stay manual. A second job, `markdown`, lints the Markdown files
@@ -263,6 +273,9 @@ WSDOT end-to-end tests stay manual. A second job, `markdown`, lints the Markdown
 
 **Frontend** (in `frontend/`):
 
+- `npm test` (Vitest, jsdom): `src/App.test.tsx` renders the app with a mocked `fetch`, and the hook
+  and library have their own tests beside them; `src/test/setup.ts` stubs the browser APIs
+  jsdom lacks. Find elements by role or label, never by class, so the tests survive a restyle.
 - `npm run typecheck` (`tsc -b`): **`npm run build` does not type-check** (it's `vite build` only), so run this separately.
 - `npm run lint` (ESLint 10 flat config + React Compiler rules) and `npm run build`.
 - **Visual regression check used for upgrades:** in the browser, snapshot `getComputedStyle` of
@@ -357,7 +370,7 @@ Done in v1.0.1–v1.0.7 (PRs #39, #42–#46, issue #38). See `DEPENDENCY_UPGRADE
 - [x] React 19 (no code changes; JS bundle 180 → 261 kB)
 - [x] Tailwind 4 via `@tailwindcss/vite`. Two overrides in `global.css` keep the UI identical:
   Tailwind 3's `--font-sans` stack, and `padding: revert` on `::-webkit-datetime-edit-fields-wrapper`.
-  The app uses **no Tailwind utility classes**; only Preflight.
+  Both overrides are gone since the derailleur restyle (v1.1.0), which styles with utility classes.
 - [x] TypeScript 6.0 (pinned `~6.0`; typescript-eslint peer range is `<6.1.0`)
 - [x] Vite 7 → 8 (Rolldown/Oxc; build ~0.1–0.4 s), plugin-react 6
 - Deferred: **TypeScript 7** (typescript-eslint can't run on it yet; TS 7.0 has no programmatic API)
@@ -367,14 +380,14 @@ Done in v1.0.1–v1.0.7 (PRs #39, #42–#46, issue #38). See `DEPENDENCY_UPGRADE
 ### Phase 9 — Iteration & Bugs (Ongoing)
 
 - [ ] Add fallback "Paste / Upload" tab for manual input
-- [ ] Show SQL preview (first 50 lines) + record count before download
+- [ ] Show SQL preview (first 50 lines) before download (the record count now shows in the result
+  panel after download)
 - [ ] Add a root `/` route to the Flask backend. `https://esri-exporter.onrender.com/` currently
   returns 404, because only `/api/...` routes exist, and both the Render dashboard link and Render's
   deploy probe (`HEAD /`) hit it. Either redirect to `https://esri-exporter-web.onrender.com` or
   return a small status JSON. This is about 5 lines and must not touch `/api` routes or SQL
   generation. Ship it as the next PATCH.
-- [ ] Fix stale `frontend/index.html` metadata: `<meta name="description">` still says
-  "Tailwind CSS, DaisyUI, and Flask for cost estimation"
+- [x] Fix stale `frontend/index.html` metadata (`<meta name="description">`)
 - [ ] Re-run the 2025 import (both modes). As of 2026-11-16, WSDOT returns 2,205 pedestrian
   crashes for 2025, vs 2,037 in the Feb 2026 backfill (late reports). The guarded upsert
   adds the new crashes and refreshes the existing same-mode rows.
